@@ -1,188 +1,141 @@
-
 import 'package:flutter/material.dart';
-import '../leaderboard/leaderboard_screen.dart';
-import '../leagues/my_leagues_section.dart';
 
 import '../../models/app_user.dart';
-import '../../services/auth_service.dart';
+import '../../models/league.dart';
+import '../../services/league_service.dart';
 import '../../theme.dart';
-import '../../widgets/notification_bell.dart';
-import '../../widgets/podium_mark.dart';
-import '../admin/admin_screen.dart';
-import '../profile/profile_screen.dart';
-import '../scores/scores_screen.dart';
+import '../coach/coach_screen.dart';
+import 'home_tab.dart';
+import 'leaders_tab.dart';
+import 'matchup_tab.dart';
+import 'picks_tab.dart';
+import 'shell_widgets.dart';
 
-import '../../services/user_service.dart';
-import '../reports/report_user_screen.dart';
-import '/screens/mock_draft_screen.dart';
-
-class HomeScreen extends StatelessWidget {
+/// The signed-in app: five bottom tabs (Home, Picks, Matchup, Leaders,
+/// Coach). Picks, Matchup, Leaders, and Coach follow the active league,
+/// which the user switches from Home or any tab header.
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.user});
 
   final AppUser user;
 
   @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  late final Stream<List<League>> _leagues = LeagueService().watchMyLeagues(widget.user.uid);
+  int _tab = ShellTab.home;
+  String? _leagueId;
+
+  void _selectLeague(String id) => setState(() => _leagueId = id);
+  void _goTo(int tab) => setState(() => _tab = tab);
+
+  @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 20,
-        title: const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            PodiumMark(scale: 0.5),
-            SizedBox(width: 10),
-            Text('Podium', style: TextStyle(fontWeight: FontWeight.w700)),
-          ],
-        ),
-        actions: [
-          if (user.isAdmin)
-            IconButton(
-              tooltip: 'Admin tools',
-              icon: const Icon(Icons.admin_panel_settings_outlined),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => AdminScreen(currentUser: user),
+    final user = widget.user;
+    return StreamBuilder<List<League>>(
+      stream: _leagues,
+      builder: (context, snap) {
+        final leagues = snap.data ?? const <League>[];
+        League? active;
+        for (final l in leagues) {
+          if (l.id == _leagueId) active = l;
+        }
+        if (active == null && leagues.isNotEmpty) active = leagues.first;
+        final league = active;
+
+        Widget leagueTab(String title, String message, Widget Function(League l) build) {
+          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          if (league == null) return NoLeagueView(user: user, title: title, message: message);
+          return build(league);
+        }
+
+        final tabs = <Widget>[
+          HomeTab(
+            user: user,
+            leagues: leagues,
+            active: league,
+            leaguesLoaded: snap.hasData,
+            onSelectLeague: _selectLeague,
+            onGoTo: _goTo,
+          ),
+          leagueTab(
+            'Picks',
+            'Picks are wagers on your league\'s weekly games, paid in Podium coins.',
+            (l) => PicksTab(
+              key: ValueKey('picks_${l.id}'),
+              user: user,
+              league: l,
+              leagues: leagues,
+              onSelectLeague: _selectLeague,
+            ),
+          ),
+          leagueTab(
+            'Matchup',
+            'Your weekly head-to-head shows here once you\'re in a league.',
+            (l) => MatchupTab(
+              key: ValueKey('matchup_${l.id}'),
+              user: user,
+              league: l,
+              leagues: leagues,
+              onSelectLeague: _selectLeague,
+            ),
+          ),
+          LeadersTab(
+            key: ValueKey('leaders_${league?.id ?? 'none'}'),
+            user: user,
+            league: league,
+            leagues: leagues,
+            onSelectLeague: _selectLeague,
+          ),
+          leagueTab(
+            'Coach',
+            'The AI Coach gives lineup advice from your league roster.',
+            (l) => CoachScreen(key: ValueKey('coach_${l.id}'), leagueId: l.id, userId: user.uid),
+          ),
+        ];
+
+        return Scaffold(
+          body: IndexedStack(index: _tab, children: tabs),
+          bottomNavigationBar: DecoratedBox(
+            decoration: const BoxDecoration(
+              border: Border(top: BorderSide(color: PodiumColors.line)),
+            ),
+            child: NavigationBar(
+              selectedIndex: _tab,
+              onDestinationSelected: _goTo,
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.home_outlined),
+                  selectedIcon: Icon(Icons.home_rounded),
+                  label: 'Home',
                 ),
-              ),
+                NavigationDestination(
+                  icon: Icon(Icons.track_changes_outlined),
+                  selectedIcon: Icon(Icons.track_changes_rounded),
+                  label: 'Picks',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.bolt_outlined),
+                  selectedIcon: Icon(Icons.bolt_rounded),
+                  label: 'Matchup',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.emoji_events_outlined),
+                  selectedIcon: Icon(Icons.emoji_events_rounded),
+                  label: 'Leaders',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.auto_awesome_outlined),
+                  selectedIcon: Icon(Icons.auto_awesome),
+                  label: 'Coach',
+                ),
+              ],
             ),
-          IconButton(
-            tooltip: 'Live scoring',
-            icon: const Icon(Icons.sports_football_outlined),
-            onPressed: () => Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => const ScoresScreen())),
           ),
-          NotificationBell(uid: user.uid),
-          IconButton(
-            tooltip: 'Profile',
-            icon: const Icon(Icons.person_outline),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => ProfileScreen(user: user)),
-            ),
-          ),
-          IconButton(
-            tooltip: 'Log out',
-            icon: const Icon(Icons.logout),
-            onPressed: () => AuthService().signOut(),
-          ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-          children: [
-            Text(
-              'Welcome, ${user.nameToShow}',
-              style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '@${user.username}',
-              style: const TextStyle(color: PodiumColors.muted),
-            ),
-            const SizedBox(height: 32),
-
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                icon: const Icon(Icons.leaderboard_outlined),
-                label: const Text('View Leaderboard'),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const LeaderboardScreen(),
-                    ),
-                  );
-                },
-              ),
-            ),
-
-            const SizedBox(height: 32),
-            MyLeaguesSection(user: user),
-            const SizedBox(height: 32),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.flag_outlined),
-              label: const Text('Report a User'),
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => Scaffold(
-                      appBar: AppBar(
-                        title: const Text('Select User to Report'),
-                      ),
-                      body: StreamBuilder<List<AppUser>>(
-                        stream: UserService().watchAllUsers(),
-                        builder: (context, snapshot) {
-                          if (snapshot.hasError) {
-                            return const Center(
-                              child: Text('Unable to load users.'),
-                            );
-                          }
-
-                          if (!snapshot.hasData) {
-                            return const Center(
-                              child: CircularProgressIndicator(),
-                            );
-                          }
-
-                          final users = snapshot.data!
-                              .where(
-                                (other) =>
-                                    other.uid != user.uid && !other.isAdmin,
-                              )
-                              .toList();
-
-                          if (users.isEmpty) {
-                            return const Center(
-                              child: Text('No users available to report.'),
-                            );
-                          }
-
-                          return ListView.builder(
-                            itemCount: users.length,
-                            itemBuilder: (context, index) {
-                              final other = users[index];
-
-                              return ListTile(
-                                leading: const Icon(Icons.person_outline),
-                                title: Text(other.nameToShow),
-                                subtitle: Text('@${other.username}'),
-                                trailing: const Icon(Icons.chevron_right),
-                                onTap: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          ReportUserScreen(reportedUser: other),
-                                    ),
-                                  );
-                                },
-                              );
-                            },
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: 24),
-
-            OutlinedButton.icon(
-              icon: const Icon(Icons.sports_esports_outlined),
-              label: const Text('Mock Draft Simulator'),
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const MockDraftScreen(),
-                  ),
-                );
-              },
-            ),
-          ],
-        ),
-      ),
+        );
+      },
     );
   }
 }
